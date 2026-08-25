@@ -1,0 +1,699 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>D&amp;D Boss Battle — Twitch Widget</title>
+<script src="https://cdn.jsdelivr.net/npm/comfy.js@latest/dist/comfy.min.js"></script>
+<style>
+  :root {
+    --bg-deep: #0b0710;
+    --bg-panel: #1a1024;
+    --panel-border: #4a2f6b;
+    --gold: #e0b84f;
+    --gold-dim: #9c7c33;
+    --hp-full: #7fd858;
+    --hp-mid: #e8c547;
+    --hp-low: #e0483e;
+    --text-light: #f2e9da;
+    --text-dim: #b6a8c9;
+    --crit: #ff5f7e;
+    --magic: #6fd3ff;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    /* Set to transparent if dropping into an OBS overlay on top of other art;
+       kept as a dark gradient here so it works standalone on a Starting Soon / BRB scene. */
+    background: radial-gradient(circle at 50% 20%, #241531 0%, var(--bg-deep) 70%);
+    font-family: 'Georgia', 'Trebuchet MS', serif;
+    color: var(--text-light);
+    overflow: hidden;
+  }
+
+  #app {
+    position: relative;
+    width: 100vw;
+    height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* ---------- Settings Panel ---------- */
+  #settings-toggle {
+    position: fixed;
+    top: 14px;
+    right: 14px;
+    z-index: 50;
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    background: var(--bg-panel);
+    border: 1px solid var(--panel-border);
+    color: var(--text-dim);
+    font-size: 16px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: transform 0.2s ease, color 0.2s ease;
+  }
+  #settings-toggle:hover { color: var(--gold); transform: rotate(35deg); }
+
+  #settings-panel {
+    position: fixed;
+    top: 56px;
+    right: 14px;
+    z-index: 50;
+    width: 260px;
+    background: var(--bg-panel);
+    border: 1px solid var(--panel-border);
+    border-radius: 10px;
+    padding: 14px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+    display: none;
+    flex-direction: column;
+    gap: 10px;
+    font-size: 13px;
+  }
+  #settings-panel.open { display: flex; }
+  #settings-panel label { color: var(--text-dim); font-size: 12px; letter-spacing: 0.03em; }
+  #settings-panel input[type="text"] {
+    width: 100%;
+    padding: 7px 9px;
+    border-radius: 6px;
+    border: 1px solid var(--panel-border);
+    background: #12081c;
+    color: var(--text-light);
+    font-size: 13px;
+  }
+  #settings-panel button {
+    padding: 7px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--gold-dim);
+    background: linear-gradient(180deg, #3a2450, #291638);
+    color: var(--gold);
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: bold;
+  }
+  #settings-panel button:hover { border-color: var(--gold); }
+
+  #conn-status {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--text-dim);
+  }
+  #conn-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: #666;
+    box-shadow: 0 0 6px #666;
+  }
+  #conn-dot.connected { background: #58e070; box-shadow: 0 0 8px #58e070; }
+  #conn-dot.error { background: var(--hp-low); box-shadow: 0 0 8px var(--hp-low); }
+
+  /* ---------- Battle Stage ---------- */
+  #stage {
+    position: relative;
+    width: min(680px, 92vw);
+    padding: 28px 30px 24px;
+    background: linear-gradient(180deg, rgba(26,16,36,0.92), rgba(15,9,22,0.92));
+    border: 2px solid var(--panel-border);
+    border-radius: 16px;
+    box-shadow: 0 0 0 1px rgba(224,184,79,0.08), 0 20px 60px rgba(0,0,0,0.55), inset 0 0 60px rgba(90,50,140,0.08);
+    text-align: center;
+  }
+
+  #stage::before {
+    content: "";
+    position: absolute;
+    inset: 6px;
+    border: 1px solid rgba(224,184,79,0.25);
+    border-radius: 11px;
+    pointer-events: none;
+  }
+
+  #encounter-label {
+    font-size: 12px;
+    letter-spacing: 0.35em;
+    text-transform: uppercase;
+    color: var(--gold-dim);
+    margin-bottom: 6px;
+  }
+
+  #monster-name {
+    font-size: 30px;
+    font-weight: bold;
+    color: var(--gold);
+    text-shadow: 0 2px 10px rgba(224,184,79,0.35);
+    margin: 0 0 4px;
+  }
+
+  #monster-tier {
+    font-size: 12px;
+    color: var(--text-dim);
+    margin-bottom: 14px;
+    font-style: italic;
+  }
+
+  #monster-portrait-wrap {
+    position: relative;
+    width: 168px;
+    height: 168px;
+    margin: 0 auto 16px;
+  }
+
+  #monster-portrait {
+    width: 168px;
+    height: 168px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 40% 30%, #3a2450, #180d24 75%);
+    border: 3px solid var(--gold-dim);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 84px;
+    line-height: 1;
+    transition: transform 0.08s ease;
+    box-shadow: 0 0 30px rgba(224,184,79,0.12), inset 0 0 20px rgba(0,0,0,0.5);
+  }
+
+  #monster-portrait.hit-flash { transform: scale(0.94) rotate(-2deg); filter: brightness(1.8) saturate(1.4); }
+  #monster-portrait.dead { filter: grayscale(1) brightness(0.5); transform: rotate(90deg) scale(0.8); }
+
+  #floating-text-layer {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: visible;
+  }
+
+  .combat-text {
+    position: absolute;
+    left: 50%;
+    top: 40%;
+    transform: translate(-50%, 0);
+    white-space: nowrap;
+    font-weight: bold;
+    font-size: 15px;
+    color: var(--text-light);
+    text-shadow: 0 2px 4px rgba(0,0,0,0.8);
+    animation: floatUp 1.5s ease-out forwards;
+  }
+  .combat-text .dmg { font-size: 19px; margin-left: 4px; }
+  .combat-text.magic { color: var(--magic); }
+  .combat-text.attack { color: #ffd27f; }
+  .combat-text.crit { color: var(--crit); font-size: 18px; }
+
+  @keyframes floatUp {
+    0%   { opacity: 0; transform: translate(-50%, 10px) scale(0.85); }
+    15%  { opacity: 1; transform: translate(-50%, -10px) scale(1.05); }
+    100% { opacity: 0; transform: translate(-50%, -90px) scale(1); }
+  }
+
+  /* ---------- HP Bar ---------- */
+  #hp-row {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--text-dim);
+    margin-bottom: 5px;
+    padding: 0 2px;
+  }
+  #hp-numbers { font-variant-numeric: tabular-nums; }
+
+  #hp-bar-outer {
+    position: relative;
+    width: 100%;
+    height: 22px;
+    background: #150c1f;
+    border: 1px solid var(--panel-border);
+    border-radius: 11px;
+    overflow: hidden;
+    box-shadow: inset 0 2px 6px rgba(0,0,0,0.6);
+  }
+
+  #hp-bar-inner {
+    height: 100%;
+    width: 100%;
+    background: linear-gradient(90deg, #6fce46, var(--hp-full));
+    border-radius: 11px 0 0 11px;
+    transition: width 0.5s cubic-bezier(0.22, 0.9, 0.35, 1), background-color 0.4s ease;
+    box-shadow: 0 0 12px rgba(127,216,88,0.5);
+  }
+
+  #hp-bar-inner.mid { background: linear-gradient(90deg, #d1a838, var(--hp-mid)); box-shadow: 0 0 12px rgba(232,197,71,0.5); }
+  #hp-bar-inner.low { background: linear-gradient(90deg, #b8362d, var(--hp-low)); box-shadow: 0 0 12px rgba(224,72,62,0.6); }
+
+  #hp-bar-shine {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(180deg, rgba(255,255,255,0.25), rgba(255,255,255,0) 45%);
+    pointer-events: none;
+  }
+
+  /* ---------- Combat Log ---------- */
+  #combat-log {
+    margin-top: 16px;
+    height: 74px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column-reverse;
+    gap: 3px;
+    font-size: 12.5px;
+    color: var(--text-dim);
+    text-align: left;
+    padding: 8px 10px;
+    background: rgba(0,0,0,0.25);
+    border: 1px solid rgba(224,184,79,0.12);
+    border-radius: 8px;
+  }
+  #combat-log div { opacity: 0.9; }
+  #combat-log div b { color: var(--gold); }
+  #combat-log div.magic-line b.verb { color: var(--magic); }
+  #combat-log div.attack-line b.verb { color: #ffd27f; }
+
+  /* ---------- Footer / Controls ---------- */
+  #controls {
+    margin-top: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+  }
+
+  #test-hit-btn {
+    padding: 9px 18px;
+    border-radius: 8px;
+    border: 1px solid var(--gold-dim);
+    background: linear-gradient(180deg, #3a2450, #241432);
+    color: var(--gold);
+    font-weight: bold;
+    font-size: 13px;
+    cursor: pointer;
+    letter-spacing: 0.02em;
+    transition: transform 0.08s ease, border-color 0.2s ease;
+  }
+  #test-hit-btn:hover { border-color: var(--gold); }
+  #test-hit-btn:active { transform: scale(0.96); }
+
+  #command-hint {
+    font-size: 11.5px;
+    color: var(--text-dim);
+    letter-spacing: 0.02em;
+  }
+  #command-hint code {
+    background: rgba(224,184,79,0.12);
+    color: var(--gold);
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+
+  /* ---------- Victory Overlay ---------- */
+  #victory-overlay {
+    position: absolute;
+    inset: 0;
+    border-radius: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: radial-gradient(circle, rgba(45,20,60,0.92), rgba(10,5,15,0.96));
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.4s ease;
+    flex-direction: column;
+    gap: 8px;
+  }
+  #victory-overlay.show { opacity: 1; pointer-events: auto; }
+
+  #victory-title {
+    font-size: 34px;
+    font-weight: bold;
+    color: var(--gold);
+    text-shadow: 0 0 20px rgba(224,184,79,0.6);
+    letter-spacing: 0.04em;
+    animation: victoryPop 0.6s cubic-bezier(0.2, 1.4, 0.4, 1);
+  }
+  #victory-sub {
+    font-size: 14px;
+    color: var(--text-dim);
+  }
+
+  @keyframes victoryPop {
+    0% { transform: scale(0.4) rotate(-6deg); opacity: 0; }
+    60% { transform: scale(1.12) rotate(2deg); opacity: 1; }
+    100% { transform: scale(1) rotate(0); }
+  }
+
+  @keyframes screenShake {
+    0%, 100% { transform: translate(0, 0); }
+    20% { transform: translate(-4px, 2px); }
+    40% { transform: translate(4px, -2px); }
+    60% { transform: translate(-3px, 0px); }
+    80% { transform: translate(3px, 1px); }
+  }
+  #stage.shake { animation: screenShake 0.28s ease; }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <button id="settings-toggle" title="Settings">&#9881;</button>
+  <div id="settings-panel">
+    <label for="channel-input">Twitch Channel</label>
+    <input type="text" id="channel-input" placeholder="e.g. musicman0917" autocomplete="off">
+    <button id="connect-btn">Connect to Chat</button>
+    <div id="conn-status"><span id="conn-dot"></span><span id="conn-status-text">Not connected</span></div>
+  </div>
+
+  <div id="stage">
+    <div id="encounter-label">A Wild Encounter Appears</div>
+    <h1 id="monster-name">Loading...</h1>
+    <div id="monster-tier">&nbsp;</div>
+
+    <div id="monster-portrait-wrap">
+      <div id="monster-portrait">&#9876;&#65039;</div>
+      <div id="floating-text-layer"></div>
+    </div>
+
+    <div id="hp-row">
+      <span>BOSS HP</span>
+      <span id="hp-numbers">--- / ---</span>
+    </div>
+    <div id="hp-bar-outer">
+      <div id="hp-bar-inner"><div id="hp-bar-shine"></div></div>
+    </div>
+
+    <div id="combat-log"></div>
+
+    <div id="controls">
+      <button id="test-hit-btn">&#127919; Test Hit</button>
+      <span id="command-hint">Chat: <code>!attack</code> &nbsp;/&nbsp; <code>!magic</code></span>
+    </div>
+
+    <div id="victory-overlay">
+      <div id="victory-title">MONSTER DEFEATED!</div>
+      <div id="victory-sub">A new challenger emerges...</div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  // ---------------------------------------------------------------------
+  // Monster Pool — classic D&D bestiary. Add / edit freely.
+  // ---------------------------------------------------------------------
+  const MONSTERS = [
+    { name: "Goblin Skirmisher",   tier: "Common Threat",   hp: 60,  emoji: "👺" },
+    { name: "Giant Rat Swarm",     tier: "Common Threat",   hp: 45,  emoji: "🐀" },
+    { name: "Skeleton Warrior",    tier: "Common Threat",   hp: 75,  emoji: "💀" },
+    { name: "Orc Berserker",       tier: "Formidable Foe",  hp: 110, emoji: "🧌" },
+    { name: "Mimic",               tier: "Sneaky Menace",   hp: 90,  emoji: "📦" },
+    { name: "Gelatinous Cube",     tier: "Formidable Foe",  hp: 140, emoji: "🟩" },
+    { name: "Owlbear",             tier: "Dangerous Beast", hp: 170, emoji: "🦉" },
+    { name: "Troll",               tier: "Dangerous Beast", hp: 210, emoji: "🧌" },
+    { name: "Beholder",            tier: "Legendary Horror",hp: 260, emoji: "👁️" },
+    { name: "Young Red Dragon",    tier: "Legendary Horror",hp: 340, emoji: "🐉" }
+  ];
+
+  // Flavor text — %USER% and %MONSTER% get substituted.
+  const ATTACK_LINES = [
+    "%USER% swings a blade at the %MONSTER%",
+    "%USER% lands a solid strike on the %MONSTER%",
+    "%USER% fires an arrow into the %MONSTER%",
+    "%USER% charges and slams the %MONSTER%",
+    "%USER% delivers a sneak attack on the %MONSTER%",
+    "%USER% bashes the %MONSTER% with a shield"
+  ];
+  const MAGIC_LINES = [
+    "%USER% hurls a fireball at the %MONSTER%",
+    "%USER% casts Magic Missile on the %MONSTER%",
+    "%USER% channels arcane energy into the %MONSTER%",
+    "%USER% blasts the %MONSTER% with lightning",
+    "%USER% smites the %MONSTER% with radiant light",
+    "%USER% curses the %MONSTER% with dark magic"
+  ];
+
+  // ---------------------------------------------------------------------
+  // State
+  // ---------------------------------------------------------------------
+  let currentMonster = null;
+  let currentHp = 0;
+  let maxHp = 0;
+  let isDead = false;
+  const lastActionByUser = new Map();
+  const COOLDOWN_MS = 600; // small per-user cooldown to stop macro spam
+
+  // ---------------------------------------------------------------------
+  // Elements
+  // ---------------------------------------------------------------------
+  const el = {
+    monsterName: document.getElementById("monster-name"),
+    monsterTier: document.getElementById("monster-tier"),
+    portrait: document.getElementById("monster-portrait"),
+    floatLayer: document.getElementById("floating-text-layer"),
+    hpNumbers: document.getElementById("hp-numbers"),
+    hpInner: document.getElementById("hp-bar-inner"),
+    stage: document.getElementById("stage"),
+    combatLog: document.getElementById("combat-log"),
+    victoryOverlay: document.getElementById("victory-overlay"),
+    testHitBtn: document.getElementById("test-hit-btn"),
+    settingsToggle: document.getElementById("settings-toggle"),
+    settingsPanel: document.getElementById("settings-panel"),
+    channelInput: document.getElementById("channel-input"),
+    connectBtn: document.getElementById("connect-btn"),
+    connDot: document.getElementById("conn-dot"),
+    connStatusText: document.getElementById("conn-status-text")
+  };
+
+  // ---------------------------------------------------------------------
+  // Monster lifecycle
+  // ---------------------------------------------------------------------
+  function pickMonster(excludeName) {
+    let pool = MONSTERS;
+    if (excludeName && MONSTERS.length > 1) {
+      pool = MONSTERS.filter(m => m.name !== excludeName);
+    }
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
+  function spawnMonster(excludeName) {
+    const m = pickMonster(excludeName);
+    currentMonster = m;
+    maxHp = m.hp;
+    currentHp = m.hp;
+    isDead = false;
+
+    el.monsterName.textContent = m.name;
+    el.monsterTier.textContent = m.tier;
+    el.portrait.textContent = m.emoji;
+    el.portrait.classList.remove("dead", "hit-flash");
+    el.victoryOverlay.classList.remove("show");
+    el.combatLog.innerHTML = "";
+    addLogLine(`A ${m.name} emerges from the shadows! (${m.hp} HP)`, null);
+    updateHpBar(true);
+  }
+
+  function updateHpBar(instant) {
+    const pct = Math.max(0, (currentHp / maxHp) * 100);
+    if (instant) {
+      el.hpInner.style.transition = "none";
+      requestAnimationFrame(() => {
+        el.hpInner.style.width = pct + "%";
+        requestAnimationFrame(() => { el.hpInner.style.transition = ""; });
+      });
+    } else {
+      el.hpInner.style.width = pct + "%";
+    }
+    el.hpInner.classList.remove("mid", "low");
+    if (pct <= 25) el.hpInner.classList.add("low");
+    else if (pct <= 60) el.hpInner.classList.add("mid");
+
+    el.hpNumbers.textContent = `${Math.max(0, Math.round(currentHp))} / ${maxHp}`;
+  }
+
+  function addLogLine(text, type) {
+    const line = document.createElement("div");
+    if (type) line.className = type + "-line";
+    line.innerHTML = text;
+    el.combatLog.prepend(line);
+    while (el.combatLog.children.length > 6) {
+      el.combatLog.removeChild(el.combatLog.lastChild);
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // Combat text & hit feedback
+  // ---------------------------------------------------------------------
+  function spawnFloatingText(username, damage, type, isCrit) {
+    const node = document.createElement("div");
+    node.className = "combat-text " + type + (isCrit ? " crit" : "");
+    const offsetX = (Math.random() * 90) - 45;
+    const offsetY = (Math.random() * 20) - 10;
+    node.style.marginLeft = offsetX + "px";
+    node.style.marginTop = offsetY + "px";
+    node.innerHTML = `${escapeHtml(username)}<span class="dmg">-${damage}${isCrit ? "!" : ""}</span>`;
+    el.floatLayer.appendChild(node);
+    node.addEventListener("animationend", () => node.remove());
+  }
+
+  function flashHit() {
+    el.portrait.classList.remove("hit-flash");
+    void el.portrait.offsetWidth; // restart animation
+    el.portrait.classList.add("hit-flash");
+    el.stage.classList.remove("shake");
+    void el.stage.offsetWidth;
+    el.stage.classList.add("shake");
+    setTimeout(() => el.portrait.classList.remove("hit-flash"), 120);
+  }
+
+  function escapeHtml(str) {
+    return String(str).replace(/[&<>"']/g, c => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[c]));
+  }
+
+  // ---------------------------------------------------------------------
+  // Core damage handler
+  // ---------------------------------------------------------------------
+  function dealDamage(username, kind, bypassCooldown) {
+    if (isDead || !currentMonster) return;
+
+    const now = Date.now();
+    const key = (username || "anon").toLowerCase() + ":" + kind;
+    if (!bypassCooldown) {
+      const last = lastActionByUser.get(key) || 0;
+      if (now - last < COOLDOWN_MS) return;
+    }
+    lastActionByUser.set(key, now);
+
+    let dmg, lines, cls;
+    if (kind === "magic") {
+      dmg = 8 + Math.floor(Math.random() * 13); // 8-20
+      lines = MAGIC_LINES;
+      cls = "magic";
+    } else {
+      dmg = 5 + Math.floor(Math.random() * 11); // 5-15
+      lines = ATTACK_LINES;
+      cls = "attack";
+    }
+    const isCrit = Math.random() < 0.12;
+    if (isCrit) dmg = Math.round(dmg * 1.75);
+
+    currentHp -= dmg;
+    updateHpBar(false);
+    spawnFloatingText(username, dmg, cls, isCrit);
+    flashHit();
+
+    const flavor = lines[Math.floor(Math.random() * lines.length)]
+      .replace("%USER%", `<b>${escapeHtml(username)}</b>`)
+      .replace("%MONSTER%", `<b>${escapeHtml(currentMonster.name)}</b>`);
+    addLogLine(
+      `${flavor} <b class="verb">${isCrit ? "CRIT!" : ""}</b> <span style="color:#f2e9da">-${dmg} HP</span>`,
+      kind
+    );
+
+    if (currentHp <= 0) {
+      handleVictory();
+    }
+  }
+
+  function handleVictory() {
+    isDead = true;
+    currentHp = 0;
+    updateHpBar(false);
+    el.portrait.classList.add("dead");
+    el.victoryOverlay.classList.add("show");
+    addLogLine(`The ${currentMonster.name} has been defeated!`, null);
+
+    const defeatedName = currentMonster.name;
+    setTimeout(() => {
+      spawnMonster(defeatedName);
+    }, 3200);
+  }
+
+  // ---------------------------------------------------------------------
+  // Controls: Test Hit button
+  // ---------------------------------------------------------------------
+  const TEST_NAMES = ["ChatViewer", "PixelPaladin", "DiceGoblin", "CritSeeker", "TorchBearer", "LurkKnight"];
+  el.testHitBtn.addEventListener("click", () => {
+    const name = TEST_NAMES[Math.floor(Math.random() * TEST_NAMES.length)];
+    const kind = Math.random() < 0.5 ? "attack" : "magic";
+    dealDamage(name, kind, true);
+  });
+
+  // ---------------------------------------------------------------------
+  // Settings panel
+  // ---------------------------------------------------------------------
+  el.settingsToggle.addEventListener("click", () => {
+    el.settingsPanel.classList.toggle("open");
+  });
+
+  const savedChannel = localStorage.getItem("bossBattleChannel");
+  if (savedChannel) el.channelInput.value = savedChannel;
+
+  function setStatus(text, state) {
+    el.connStatusText.textContent = text;
+    el.connDot.className = state || "";
+  }
+
+  el.connectBtn.addEventListener("click", () => {
+    const channel = el.channelInput.value.trim();
+    if (!channel) {
+      setStatus("Enter a channel name", "error");
+      return;
+    }
+    localStorage.setItem("bossBattleChannel", channel);
+    connectToTwitch(channel);
+  });
+
+  // ---------------------------------------------------------------------
+  // ComfyJS / Twitch chat integration
+  // ---------------------------------------------------------------------
+  function connectToTwitch(channel) {
+    if (typeof ComfyJS === "undefined") {
+      setStatus("ComfyJS failed to load", "error");
+      return;
+    }
+    setStatus("Connecting...", "");
+
+    ComfyJS.onConnected = () => setStatus(`Connected to #${channel}`, "connected");
+    ComfyJS.onError = (err) => setStatus("Connection error", "error");
+
+    ComfyJS.onCommand = (user, command, message, flags, extra) => {
+      const displayName = (extra && extra.displayName) || user;
+      const cmd = String(command).toLowerCase();
+      if (cmd === "attack") {
+        dealDamage(displayName, "attack");
+      } else if (cmd === "magic") {
+        dealDamage(displayName, "magic");
+      }
+    };
+
+    ComfyJS.Init(channel);
+  }
+
+  if (savedChannel) {
+    connectToTwitch(savedChannel);
+  }
+
+  // ---------------------------------------------------------------------
+  // Boot
+  // ---------------------------------------------------------------------
+  spawnMonster(null);
+})();
+</script>
+</body>
+</html>
